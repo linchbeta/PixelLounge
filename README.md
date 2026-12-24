@@ -1,16 +1,34 @@
-<p align="center"><img src="app/res/drawable-nodpi/banner.png" width="320" alt="Pixel Lounge"></p>
-
 # 像素客厅 · Pixel Lounge
 
-把自己的怀旧游戏带到电视上。用遥控器浏览、搜索和管理存档，接上蓝牙手柄就能玩。界面为简体中文，支持 Android TV 和 Google TV，最低 Android 8.0。
+**电视上只装一个 APK，导入自己的游戏，就能拿起遥控器选游戏。** 在适配的遥控器上，按键简单的游戏还能直接试玩。支持 Android TV 和 Google TV，最低 Android 8.0，界面为简体中文。
 
-[下载 APK](https://github.com/linchbeta/PixelLounge/releases/latest) · [游戏包格式](docs/LIBRARY.md) · [从源码构建](docs/BUILD.md) · [English](docs/EN.md) · [第三方源码与许可](NOTICE.md)
+[下载 APK 和打包工具](https://github.com/linchbeta/PixelLounge/releases/latest) · [第一次使用](#第一次使用) · [11 张实机截图](docs/TOUR.md) · [游戏包格式](docs/LIBRARY.md) · [构建](docs/BUILD.md) · [English](docs/EN.md)
 
-<p align="center"><img src="app/assets/poster-fc.webp" width="22%" alt="FC"> <img src="app/assets/poster-gb.webp" width="22%" alt="GB"> <img src="app/assets/poster-gba.webp" width="22%" alt="GBA"> <img src="app/assets/poster-pce.webp" width="22%" alt="PCE"></p>
+![像素客厅实机首页。用方向键切换平台海报，按 OK 打开游戏列表](docs/screenshots/library.png)
+
+> 公开版 5.0 在一代 Mi Box S 上的 1080p 实机截图。图中的四个条目和《灯塔夜航》画面均为项目自制演示。APK 不含游戏或 BIOS。
+
+## 在电视上，哪些步骤省了？
+
+- **模拟器开箱即用。** 一个 APK 内置 RetroArch 和三个核心。导入自己的游戏包后，应用会按平台自动选择核心，省去另外安装、下载核心和逐个配置启动方式的步骤。
+- **不用先配手柄。** 在适配的小米蓝牙遥控器上，按方向键移动，OK 对应 A，短按返回对应 B。解谜、回合制等按键较少的游戏可以先试玩。需要边跑边跳、连续按键或双人同时玩时，建议接手柄。
+- **不用记住存档编号。** 退出时选「保存并退出」，下次从首页「存档」看图续玩。三个手动位置独立保留，想回到前一关也能选。
+
+| 遥控器找游戏 | 长按返回打开游戏菜单 |
+| --- | --- |
+| [![用屏幕键盘输入 DT 找到灯塔夜航](docs/screenshots/search.png)](docs/screenshots/search.png) | [![游戏菜单中的即时存档、START 和 SELECT](docs/screenshots/menu.png)](docs/screenshots/menu.png) |
+| 用方向键在屏幕键盘上选字母。输入 `DT` 就能找到「灯塔夜航」。 | 长按返回约一秒后松开，可存档、退出，也可以代按 START 或 SELECT。 |
+
+| 给这一款游戏换键 | 看缩略图选进度 |
+| --- | --- |
+| [![玩家一单独交换 A 和 B，其他游戏继续用原布局](docs/screenshots/buttons.png)](docs/screenshots/buttons.png) | [![两个手动存档与月夜场景的退出存档](docs/screenshots/resume.png)](docs/screenshots/resume.png) |
+| 玩家一、玩家二可以分别调整。其他游戏和菜单的确认键保持原样。 | 选月夜继续上次的进度，或选夕阳回到第一关。也可以从头开始。 |
+
+[跟着 11 张实机截图，从导入走到续玩 →](docs/TOUR.md)
 
 ## 第一次使用
 
-1. 从 Releases 安装 APK。已内置模拟器运行库和三个核心，不需要单独安装 RetroArch。项目不提供游戏、BIOS、游戏截图或下载源。
+1. 从 [Releases](https://github.com/linchbeta/PixelLounge/releases/latest) 下载 APK 安装到电视。游戏请自行准备，项目不提供商业游戏、BIOS 或下载源。
 2. 在电脑上建一个 games 文件夹，按下表添加自己有权使用的游戏。下载仓库根目录的 [pack.py](pack.py)，使用 Python 3.10 或更新版本执行 `python pack.py games`。在当前目录得到 PixelLounge.zip。
 3. 将 ZIP 复制到电视，进入应用选择文件。缺少文件选择器的电视可以将 ZIP 放到内置存储的 `Android/media/org.pixellounge.tv/PixelLounge.zip`，打开应用按提示导入。导入完成后可移走这个 ZIP。
 4. 选中游戏，按 OK 或 A 进入详情，再选择开始。手柄 ≡ 可从列表快速启动。游戏中长按返回或 ≡ 约一秒后松开，打开游戏菜单。
@@ -31,7 +49,7 @@
 | 游戏列表 | 左右翻页，X 或菜单键收藏，Y 搜索。可按拼音首字母、平台或标题查找。 |
 | 游戏详情 | 显示最近的存档画面、游玩时长和按键布局。游戏菜单及后台时间不计入时长，异常中止可能丢失最近约 30 秒的统计。 |
 | 独立按键 | 选择玩家一或二，依次选择两个 RetroPad 输入位置交换功能，最后保存。只影响这款游戏，重新启动游戏后生效。 |
-| 游戏内 | 标准位置下 Xbox B 对应 RetroPad A，Xbox A 对应 B。遥控器 OK 对应 A，短按返回对应 B。双人游戏建议配对两只手柄再启动。 |
+| 游戏内 | 标准位置下 Xbox B 对应 RetroPad A，Xbox A 对应 B。连接一只手柄时，适配的遥控器与手柄共用玩家一。双人游戏建议先配对两只手柄，此时遥控器只控制菜单。 |
 | 游戏菜单 | 可发送 START、SELECT，保存或读取即时存档，也可以保存退出或直接退出。按系统主页不会触发存档。 |
 
 ## 存档与备份
@@ -44,7 +62,9 @@
 
 应用无需账号，未声明网络权限，不含广告、统计 SDK、云同步或在线内容服务。文件和统计保存在设备上。系统输入法和文件选择器由设备提供。分享游戏包和存档时请留意标题、分类、截图及个人进度。
 
-通用 APK 包含 armeabi-v7a、arm64-v8a、x86 和 x86_64。已在一代 Mi Box S 的 Android 12、32 位应用环境下验证 FC 的首次导入、启动、存取档、备份、删除及恢复。其余平台、其他 Android 版本、PS 手柄和双实体手柄尚未全部实机验证。部分电视没有可用的系统文件选择器。为电视遥控器和手柄设计，未优化触屏。
+通用 APK 包含 armeabi-v7a、arm64-v8a、x86 和 x86_64。已在一代 Mi Box S 的 Android 12、32 位应用环境下验证 FC 的首次导入、启动、存取档、备份、删除及恢复，以及自制 GBA 演示的运行、按键、保存退出和重新续玩。
+
+遥控器的游戏内按键针对小米原装蓝牙遥控器（Xiaomi RC，2717:32b9）适配。其他遥控器可能只能操作菜单。其余平台、其他 Android 版本、PS 手柄和双实体手柄尚未全部实机验证。部分电视没有可用的系统文件选择器。应用未优化触屏。
 
 ## 许可
 
