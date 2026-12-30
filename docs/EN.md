@@ -8,6 +8,12 @@
 
 These 1080p captures show the public 5.0 release on a Mi Box S. The four examples and the lighthouse sailing scene were created for this demonstration. The demo programs are not bundled with the app.
 
+## Controllers in 5.4
+
+Install the new APK over the public 5.0 release to keep your library. In 设置 → 手柄管理, you can choose a preferred player-one model, test buttons, calibrate the left stick and remap buttons per model. Two controllers with the same Bluetooth name can occupy separate ports. Identical models share settings and may swap positions after reconnecting.
+
+In the game details screen, 共享菜单按键 cycles through independent controls (default), forwarding player two's Select and Start to player one, and adding both pads' LB/RB as player one's B/A. Shoulder shortcuts stay active during gameplay. Hold Back or Start for a second, release and choose 输入诊断 to compare Android input, RetroPad mapping and the buttons sent to the core. [Controller guide with screenshots](CONTROLLERS.md)
+
 ## What gets easier on a TV?
 
 - **Skip core setup.** The APK includes RetroArch and three cores. The player selects a core for each platform automatically.

@@ -9,7 +9,7 @@ final class PadLayout {
     final String menuHint;
 
     static boolean isXbox(int vendor,int product){
-        return vendor==0x045e && product==0x0b20;
+        return vendor==0x045e && (product==0x0b20 || product==0x0b13);
     }
     PadLayout(String core,boolean supportedXbox,boolean optIn){
         boolean four="snes9x".equals(core);

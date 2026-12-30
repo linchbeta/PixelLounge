@@ -17,6 +17,16 @@ final class GameKeys extends TVPanel {
     private int port,selected=-1;
     private final String[] layout;
     private final TextView info;
+    // 0 = independent, 1 = share Start/Select, 2 = also send L/R as P1 B/A.
+    private static final String SHARED_MENU="sharedMenu.";
+    static int sharing(SharedPreferences prefs,String id){
+        return prefs.getInt(SHARED_MENU+id,0);
+    }
+    static int nextSharing(SharedPreferences prefs,String id){
+        int next=(sharing(prefs,id)+1)%3;
+        prefs.edit().putInt(SHARED_MENU+id,next).apply();
+        return next;
+    }
     static String[] read(SharedPreferences prefs,String id){
         String[] result={BASE,BASE};
         for(int p=0;p<2;p++){

@@ -15,12 +15,15 @@ import java.io.InputStream;
 /** TV game overlay. Coordinates are in 720p design units, never physical pixels. */
 final class GameMenuDialog extends Dialog {
     interface Action { void select(int choice); }
-    static final int RESUME=0,STATES=1,START=2,SELECT=3,EXIT=4,SAVE_EXIT=5;
-    private static final String[] LABEL={"继续游戏","即时存档 / 读档","开始 / 暂停","选择 / 投币","退出游戏"};
+    static final int RESUME=0,STATES=1,START=2,SELECT=3,DIAGNOSTICS=4,REASSIGN=5,EXIT=6,SAVE_EXIT=7;
+    private static final String[] LABEL={"继续游戏","即时存档 / 读档","开始 / 暂停","选择 / 投币","输入诊断","重新分配手柄","退出游戏"};
+    private static final String TEST_HINT="查看游戏输入记录，实时测试手柄。";
+    private static final String RESTART_HINT="先暂存进度，重启游戏后自动恢复。";
+    private static final String PLAYER_HINT="手柄自动分配，异常时可手动重试。";
     private static final int WHITE=0xfff5fbff, MINT=0xff56f4dc, SOFT=0xffaccaDC,
             INK=0xff062736, CORAL=0xffff9a91;
-    private static final int WIDTH=512,HEIGHT=578;
-    private static final int[] ROW_TOP={135,208,281,354,441};
+    private static final int WIDTH=512,HEIGHT=664;
+    private static final int[] ROW_TOP={135,198,261,324,387,450,525};
     private final Panel panel;
     private final Action action;
     private final String title,controllers;
@@ -70,9 +73,13 @@ final class GameMenuDialog extends Dialog {
         rows[RESUME].requestFocus();
     }
 
+    void focusReassign(){
+        if(!confirm)rows[REASSIGN].requestFocus();
+    }
+
     private void choose(int i){
         if(i==EXIT&&!confirm){confirmation(true);return;}
-        if(i==STATES&&!confirm){action.select(STATES);return;}
+        if(!confirm&&(i==STATES||i==DIAGNOSTICS)){action.select(i);return;}
         action.select(i==STATES?SAVE_EXIT:i);
         dismiss();
     }
@@ -80,6 +87,8 @@ final class GameMenuDialog extends Dialog {
         confirm=show;
         rows[START].setVisibility(show?View.GONE:View.VISIBLE);
         rows[SELECT].setVisibility(show?View.GONE:View.VISIBLE);
+        rows[DIAGNOSTICS].setVisibility(show?View.GONE:View.VISIBLE);
+        rows[REASSIGN].setVisibility(show?View.GONE:View.VISIBLE);
         rows[STATES].setContentDescription(show?"保存并退出":LABEL[STATES]);
         rows[STATES].invalidate();
         rows[EXIT].setContentDescription(show?"直接退出":LABEL[EXIT]);
@@ -169,6 +178,15 @@ final class GameMenuDialog extends Dialog {
         }else if(i==SELECT){
             outline(c,-1,1,24,26,12.5f,color,2.5f);
             rect(c,9,7,14,20,1.2f,color);
+        }else if(i==DIAGNOSTICS){
+            line(c,-1,14,5,14,color,2.6f);line(c,5,14,10,3,color,2.6f);
+            line(c,10,3,15,24,color,2.6f);line(c,15,24,20,14,color,2.6f);
+            line(c,20,14,26,14,color,2.6f);
+        }else if(i==REASSIGN){
+            line(c,1,7,24,7,color,2.6f);line(c,18,1,24,7,color,2.6f);
+            line(c,24,7,18,13,color,2.6f);
+            line(c,24,20,1,20,color,2.6f);line(c,7,14,1,20,color,2.6f);
+            line(c,1,20,7,26,color,2.6f);
         }else{
             line(c,11,2,0,2,color,2.6f);line(c,0,2,0,25,color,2.6f);
             line(c,0,25,11,25,color,2.6f);line(c,9,13.5f,26,13.5f,color,2.6f);
@@ -202,10 +220,10 @@ final class GameMenuDialog extends Dialog {
         @Override protected void onMeasure(int w,int h){
             int ww=MeasureSpec.getSize(w),hh=MeasureSpec.getSize(h);
             scale=Math.min(ww/1280f,hh/720f);
-            if(ww<hh)scale=Math.min(ww/560f,hh/590f);
+            if(ww<hh)scale=Math.min(ww/560f,hh/(HEIGHT+48f));
             setMeasuredDimension(ww,hh);
             for(Row row:rows)row.measure(MeasureSpec.makeMeasureSpec(Math.round(464*scale),MeasureSpec.EXACTLY),
-                    MeasureSpec.makeMeasureSpec(Math.round(67*scale),MeasureSpec.EXACTLY));
+                    MeasureSpec.makeMeasureSpec(Math.round((confirm?67:58)*scale),MeasureSpec.EXACTLY));
         }
         private int height(){return confirm?447:HEIGHT;}
         @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
@@ -228,9 +246,12 @@ final class GameMenuDialog extends Dialog {
             if(confirm){
                 txt(c,"保存并退出只更新「退出存档」，保留手动档。",31,165,20,0xffd4e4ef,false);
             }else{
-                line(c,35,431,477,431,0x343c7287,1.5f);
-                rect(c,32,537,40,545,4,MINT);
-                txt(c,controllers,52,548,19,SOFT,false);
+                line(c,35,516,477,516,0x343c7287,1.5f);
+                boolean reassign=rows[REASSIGN].isFocused();
+                int y=reassign?610:623;
+                rect(c,32,y-11,40,y-3,4,MINT);
+                txt(c,reassign?RESTART_HINT:rows[DIAGNOSTICS].isFocused()?TEST_HINT:controllers,52,y,19,SOFT,false);
+                if(reassign)txt(c,PLAYER_HINT,52,636,19,MINT,false);
             }
             outline(c,1,1,WIDTH-1,h-1,25,0x506ea7bc,1.5f);
             c.restore();
@@ -243,19 +264,25 @@ final class GameMenuDialog extends Dialog {
             index=i;
             setFocusable(true);setFocusableInTouchMode(true);setClickable(true);
             if(android.os.Build.VERSION.SDK_INT>=26)setDefaultFocusHighlightEnabled(false);
-            setContentDescription(LABEL[i]+(i==START?" START":i==SELECT?" SELECT":""));
+            setContentDescription(LABEL[i]+(i==START?" START":i==SELECT?" SELECT":
+                    i==REASSIGN?"。"+RESTART_HINT+PLAYER_HINT:i==DIAGNOSTICS?"。"+TEST_HINT:""));
             setOnClickListener(v->choose(index));
         }
         @Override public CharSequence getAccessibilityClassName(){return Button.class.getName();}
-        @Override protected void drawableStateChanged(){super.drawableStateChanged();invalidate();}
+        @Override protected void drawableStateChanged(){
+            super.drawableStateChanged();invalidate();
+            if(index==REASSIGN||index==DIAGNOSTICS)panel.invalidate();
+        }
         @Override protected void onDraw(Canvas c){
             c.save();c.scale(scale,scale);
             boolean focus=isFocused()||isPressed(),exit=index==EXIT;
             int ink=focus?(exit?0xff411923:INK):(exit?CORAL:WHITE);
+            int height=confirm?67:58;
             if(focus){
-                rect(c,0,0,464,67,15,exit?CORAL:MINT);
-                outline(c,1,1,463,66,14,0x75ffffff,1.5f);
-            }else if(!exit)rect(c,0,0,464,67,15,0xff132c42);
+                rect(c,0,0,464,height,15,exit?CORAL:MINT);
+                outline(c,1,1,463,height-1,14,0x75ffffff,1.5f);
+            }else if(!exit)rect(c,0,0,464,height,15,0xff132c42);
+            c.translate(0,(height-67)/2f);
             c.save();c.translate(24,20);icon(c,index,focus||exit?ink:0xff94c7d9);c.restore();
             txt(c,confirm&&exit?"直接退出，不存档":confirm&&index==STATES?"保存并退出":LABEL[index],68,43,25,ink,focus);
             if(index==START||index==SELECT){

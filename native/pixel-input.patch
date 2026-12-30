@@ -1,0 +1,404 @@
+--- a/input/drivers/android_input.c
++++ b/input/drivers/android_input.c
+@@ -153,6 +153,11 @@
+    int mouse_l, mouse_r, mouse_m, mouse_wu, mouse_wd;
+    bool mouse_activated;
+    unsigned pads_connected;
++   jmethodID pixel_plan;
++   jint pixel_ids[PL_WORDS];
++   int pixel_retry;
++   bool pixel_pending[2];
++   bool pixel_ready, pixel_unavailable;
+    unsigned pointer_count;
+    sensor_t accelerometer_state;                /* float alignment */
+    sensor_t gyroscope_state;                    /* float alignment */
+@@ -535,6 +540,22 @@
+    float brake       = AMotionEvent_getAxisValue(event, AXIS_BRAKE, motion_ptr);
+    float gas         = AMotionEvent_getAxisValue(event, AXIS_GAS, motion_ptr);
+ 
++   if(port>=0&&port<2&&pl_epoch[port]){
++      const int *s=pl_profile[port];
++      float a[4]={x,y,z,rz};
++      int i=s[2],j=s[3];
++      float dz=s[1]*0.01f;
++      if(i>=0&&i<=3&&j>=0&&j<=3&&i!=j){
++         if(fabsf(x)>0.16f || fabsf(y)>0.16f){
++            pl_note(port,3,(int)(x*32767.f));pl_note(port,4,(int)(y*32767.f));
++         }
++         if(hatx || haty){pl_note(port,5,(int)hatx);pl_note(port,6,(int)haty);}
++         x=(s[4]&1)?-a[i]:a[i];
++         y=(s[4]&2)?-a[j]:a[j];
++         if(i>=2&&j>=2){z=a[0];rz=a[1];}
++         if(x*x+y*y < dz*dz)x=y=0.f;
++      }
++   }
+    android->hat_state[port][0]    = (int)hatx;
+    android->hat_state[port][1]    = (int)haty;
+ 
+@@ -913,9 +934,12 @@
+       AInputEvent *event, int port, int keycode, int source,
+       int type_event, int *handled)
+ {
+-   uint8_t *buf = android_key_state[port];
++   uint8_t *buf;
++   if (port<0 || port>DEFAULT_MAX_PADS || keycode<0 || keycode>=LAST_KEYCODE) return;
++   buf=android_key_state[port];
+    int action   = AKeyEvent_getAction(event);
+    int keysym   = keycode;
++   if(port>=0 && port<2 && action==AKEY_EVENT_ACTION_DOWN) pl_note(port,7,keycode);
+ 
+    /* Handle 'duplicate' inputs that correspond
+     * to the same RETROK_* key */
+@@ -1347,6 +1371,8 @@
+    else if (strstr(android_app->current_ime, "com.hexad.bluezime"))
+       strlcpy(name_buf, android_app->current_ime, sizeof(name_buf));
+ 
++   if (android->pads_connected>=DEFAULT_MAX_PADS || android->pads_connected>=MAX_USERS)
++      return;
+    if (*port < 0)
+       *port = android->pads_connected;
+ 
+@@ -1537,6 +1563,10 @@
+             handle_hotplug(android, android_app,
+                   &port, id, source);
+ 
++         if (port<0 && (type_event!=AINPUT_EVENT_TYPE_KEY || !android_is_keyboard_id(id))) {
++            if (!predispatched) AInputQueue_finishEvent(android_app->inputQueue,event,0);
++            continue;
++         }
+          switch (type_event)
+          {
+             case AINPUT_EVENT_TYPE_MOTION:
+@@ -1630,6 +1660,113 @@
+ 
+ /* Handle all events.
+  */
++
++JNIEXPORT jintArray JNICALL
++Java_com_retroarch_browser_retroactivity_RetroActivityFuture_pixelInputSnapshot(
++      JNIEnv *env,jclass unused)
++{
++   jint snapshot[20];
++   int i;
++   jintArray result=(*env)->NewIntArray(env,20);
++   if (!result)return NULL;
++   for(i=0;i<20;i++)snapshot[i]=__atomic_load_n(&pl_history[i],__ATOMIC_RELAXED);
++   (*env)->SetIntArrayRegion(env,result,0,20,snapshot);
++   return result;
++}
++
++/* Pixel Lounge. All port updates run on the input thread. Java publishes
++ * immutable arrays, never writes to the driver's buffers from the UI thread. */
++static void pixel_sync_pads(android_input_t *a, struct android_app *app)
++{
++   JNIEnv *env;
++   jintArray snapshot;
++   jint ids[PL_WORDS];
++   unsigned p;
++   if (!a || !app || !app->activity || a->pixel_unavailable)
++      return;
++   env = (JNIEnv*)jni_thread_getenv();
++   if (!env) return;
++   if (!a->pixel_plan)
++   {
++      jclass cls = (*env)->GetObjectClass(env,app->activity->clazz);
++      if (!cls) return;
++      a->pixel_plan=(*env)->GetMethodID(env,cls,"pixelPadPlan","()[I");
++      (*env)->DeleteLocalRef(env,cls);
++      if (!a->pixel_plan)
++      {
++         (*env)->ExceptionClear(env);
++         a->pixel_unavailable=true;
++         return;
++      }
++   }
++   snapshot=(jintArray)(*env)->CallObjectMethod(env,app->activity->clazz,a->pixel_plan);
++   if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env);return; }
++   if (!snapshot) return;
++   if ((*env)->GetArrayLength(env,snapshot)!=PL_WORDS) {
++      (*env)->DeleteLocalRef(env,snapshot);
++      return;
++   }
++   (*env)->GetIntArrayRegion(env,snapshot,0,PL_WORDS,ids);
++   (*env)->DeleteLocalRef(env,snapshot);
++   if (a->pixel_ready && !memcmp(ids,a->pixel_ids,sizeof(ids))){
++      if(!a->pixel_retry || --a->pixel_retry)return;
++   }
++   pixel_menu_flags=ids[2];
++   for(p=0;p<2;p++){
++      const jint *s=ids+3+p*PL_WIDTH;
++      unsigned k;
++      if(a->pixel_ready && a->pixel_ids[p]==ids[p] &&
++            !memcmp(pl_profile[p],s,sizeof(pl_profile[p])))continue;
++      ++pl_epoch[p];
++      memcpy(pl_profile[p],s,sizeof(pl_profile[p]));
++      a->pixel_pending[p]=(ids[p]>=0);
++      a->pad_states[p].id=-1000-(int)p;
++      a->pad_states[p].name[0]='\0';
++      app->id[p]=-1;
++      memset(android_key_state[p],0,sizeof(android_key_state[p]));
++      memset(app->analog_state[p],0,sizeof(app->analog_state[p]));
++      memset(app->hat_state[p],0,sizeof(app->hat_state[p]));
++      memset(pl_pressed[p],0,sizeof(pl_pressed[p]));
++      for(k=0;k<10;k++)pl_note(p,k,0);
++      pl_note(p,0,ids[p]);pl_note(p,1,s[23]);pl_note(p,2,s[24]);
++      input_config_reset_autoconfig_binds(p);
++   }
++   for(p=0;p<2;p++){
++      int vid=0,pid=0;
++      char name[256]={0};
++      unsigned j;
++      if(!a->pixel_pending[p]) continue;
++      if(!engine_lookup_name(name,&vid,&pid,sizeof(name),ids[p])){
++         a->pixel_retry=10;continue;
++      }
++      for(j=0;j<(unsigned)kbd_num;j++)
++         if(kbd_id[j]==ids[p]){kbd_id[j]=kbd_id[--kbd_num];break;}
++      for(j=2;j<a->pads_connected;j++)
++         if(a->pad_states[j].id==ids[p]){
++            memcpy(app->analog_state[p],app->analog_state[j],sizeof(app->analog_state[p]));
++            memcpy(app->hat_state[p],app->hat_state[j],sizeof(app->hat_state[p]));
++            memcpy(android_key_state[p],android_key_state[j],sizeof(android_key_state[p]));
++            memset(android_key_state[j],0,sizeof(android_key_state[j]));
++            memset(app->analog_state[j],0,sizeof(app->analog_state[j]));
++            memset(app->hat_state[j],0,sizeof(app->hat_state[j]));
++            a->pad_states[j].id=-1000-(int)j;
++            app->id[j]=-1;
++         }
++      a->pad_states[p].id=ids[p];
++      app->id[p]=ids[p];
++      a->pad_states[p].port=p;
++      strlcpy(a->pad_states[p].name,name,sizeof(a->pad_states[p].name));
++      if(!input_autoconfigure_connect(name,NULL,NULL,android_joypad.ident,p,vid,pid)){
++         a->pixel_retry=10;continue;
++      }
++      a->pixel_pending[p]=false;
++      RARCH_LOG("[Pixel] P%u %04x:%04x id=%d menu=%d\n",p+1,vid,pid,ids[p],ids[2]);
++   }
++   if (a->pads_connected<2) a->pads_connected=2;
++   memcpy(a->pixel_ids,ids,sizeof(ids));
++   a->pixel_ready=true;
++}
++
+ static void android_input_poll(void *data)
+ {
+    int ident;
+@@ -1637,8 +1774,9 @@
+    android_input_t *android        = (android_input_t*)data;
+    settings_t            *settings = config_get_ptr();
+ 
++   pixel_sync_pads(android,android_app);
+    while ((ident =
+-            ALooper_pollAll(settings->uints.input_block_timeout,
++            ALooper_pollOnce(settings->uints.input_block_timeout,
+                NULL, NULL, NULL)) >= 0)
+    {
+       switch (ident)
+--- a/tasks/task_autodetect.c
++++ b/tasks/task_autodetect.c
+@@ -56,7 +56,7 @@
+    char *dir_autoconfig;
+    char *dir_driver_autoconfig;
+    config_file_t *autoconfig_file;
+-   unsigned port;
++   unsigned port, pixel_epoch;
+    input_device_info_t device_info; /* unsigned alignment */
+    uint8_t flags;
+ } autoconfig_handle_t;
+@@ -611,6 +611,7 @@
+ 
+    /* Use local copy of port index for brevity... */
+    port = autoconfig_handle->port;
++   if(port<2 && autoconfig_handle->pixel_epoch!=pl_epoch[port])return;
+ 
+    /* We perform the actual 'connect' in this
+     * callback, to ensure it occurs on the main
+@@ -666,6 +667,7 @@
+       input_config_set_autoconfig_binds(port,
+             autoconfig_handle->autoconfig_file);
+ 
++   if(port<2)pl_bind(port,autoconfig_handle->device_info.autoconfigured);
+    reallocate_port_if_needed(port,autoconfig_handle->device_info.vid,
+          autoconfig_handle->device_info.pid,
+          autoconfig_handle->device_info.name,
+@@ -870,6 +872,7 @@
+       return false;
+ 
+    autoconfig_handle->port                         = port;
++   if(port<2)autoconfig_handle->pixel_epoch=pl_epoch[port];
+    autoconfig_handle->device_info.vid              = vid;
+    autoconfig_handle->device_info.pid              = pid;
+    autoconfig_handle->device_info.name[0]          = '\0';
+--- a/input/input_driver.c
++++ b/input/input_driver.c
+@@ -132,6 +132,86 @@
+ /* TODO/FIXME - turn these into static global variable */
+ retro_keybind_set input_config_binds[MAX_USERS];
+ retro_keybind_set input_autoconf_binds[MAX_USERS];
++
++/* Pixel Lounge 5.4. Android provides 26 words per physical device:
++ * conversion mode, dead zone %, X slot, Y slot, inversion bits, capability
++ * flags, 16 user key overrides, supported button bits, vid, pid, generation. */
++#define PL_WIDTH 26
++#define PL_WORDS (3+2*PL_WIDTH)
++static int pl_profile[2][PL_WIDTH];
++static unsigned pl_epoch[2];
++static int pl_history[20];
++static uint16_t pl_pressed[2][2];
++static void pl_note(unsigned p,unsigned i,int value)
++{
++   if (p<2 && i<10) __atomic_store_n(&pl_history[10*p+i],value,__ATOMIC_RELAXED);
++}
++static void pl_history_mask(unsigned p,int stage,unsigned id,int value)
++{
++   if (p>=2) return;
++   if (id==RETRO_DEVICE_ID_JOYPAD_MASK) pl_pressed[p][stage]=(uint16_t)value;
++   else if (id<16) {
++      if (value) pl_pressed[p][stage]|=1u<<id;
++      else pl_pressed[p][stage]&=~(1u<<id);
++   }
++   if (pl_pressed[p][stage]) pl_note(p,8+stage,pl_pressed[p][stage]);
++}
++/* Keep upstream's complete mappings, supplement only missing standard
++ * controls. Overrides are indexed by logical RetroPad ID, never device ID. */
++static void pl_bind(unsigned p,bool matched)
++{
++   static const int fallback[16]={96,99,109,108,19,20,21,22,97,100,102,103,104,105,106,107};
++   static const unsigned hats[4]={HAT_UP_MASK,HAT_DOWN_MASK,HAT_LEFT_MASK,HAT_RIGHT_MASK};
++   static const unsigned sticks[4]={RARCH_ANALOG_LEFT_Y_MINUS,RARCH_ANALOG_LEFT_Y_PLUS,
++      RARCH_ANALOG_LEFT_X_MINUS,RARCH_ANALOG_LEFT_X_PLUS};
++   static const uint32_t xy[4]={AXIS_NEG(1),AXIS_POS(1),AXIS_NEG(0),AXIS_POS(0)};
++   struct retro_keybind *b=input_autoconf_binds[p];
++   int *s=pl_profile[p];
++   int mode=s[0],caps=s[5],i,k;
++   if(!pl_epoch[p])return;
++   for(i=0;i<16;i++){
++      if(b[i].joykey!=NO_BTN || b[i].joyaxis!=AXIS_NONE)continue;
++      if(i>=4&&i<=7&&(caps&2)) b[i].joykey=hats[i-4];
++      else if(s[22]&(1<<i)){
++         bool duplicate=false;
++         for(k=0;k<16;k++)if(b[k].joykey==fallback[i])duplicate=true;
++         if(!duplicate)b[i].joykey=fallback[i];
++      } else if(i==12||i==13){
++         if(caps&4)b[i].joyaxis=AXIS_POS(i-6);
++         else if(caps&8)b[i].joyaxis=AXIS_POS(i-4);
++      } else if(i==2 && (caps&16)){
++         bool used=false;
++         for(k=0;k<16;k++)if(b[k].joykey==4)used=true;
++         if(!used)b[i].joykey=4;
++      }
++   }
++   for(i=0;i<4;i++){
++      uint32_t *a=&b[sticks[i]].joyaxis;
++      if((caps&1)&&(*a==AXIS_NONE || (caps&32))) *a=xy[i];
++      if(mode==1 && (caps&1) && b[4+i].joyaxis==AXIS_NONE)
++         b[4+i].joyaxis=*a;
++      /* The 5.3 Xbox file has a digital binding even when axes are
++       * requested. Let native mode and smart arcade preserve analog input. */
++      if(mode!=1 && s[23]==0x045e && s[24]==0x0b13 && b[4+i].joyaxis==xy[i])
++         b[4+i].joyaxis=AXIS_NONE;
++   }
++   if(caps&64){
++      for(i=0;i<4;i++){
++         unsigned right=RARCH_ANALOG_RIGHT_X_PLUS+i;
++         if(b[right].joyaxis==AXIS_NONE) b[right].joyaxis=(i&1)?AXIS_NEG(2+i/2):AXIS_POS(2+i/2);
++      }
++   }
++   for(i=0;i<16;i++){
++      int code=s[6+i];
++      if(code<=0 || code>=256)continue;
++      for(k=0;k<16;k++)if(i!=k && b[k].joykey==(unsigned)code) b[k].joykey=NO_BTN;
++      b[i].joykey=code;
++      if(i<4 || i>7)b[i].joyaxis=AXIS_NONE;
++   }
++   RARCH_LOG("[Pixel] P%u profile=%s stick=%d caps=%d deadzone=%d%%\n",
++      p+1,matched?"matched":"generic",mode,caps,s[1]);
++}
++
+ uint64_t lifecycle_state                                        = 0;
+ 
+ static void *input_null_init(const char *joypad_driver) { return (void*)-1; }
+@@ -1882,6 +1962,11 @@
+       if (mapped_port >= max_users)
+          continue;
+ 
++      if(joypad_info.joy_idx<2 && pl_epoch[joypad_info.joy_idx]){
++         int mode=pl_profile[joypad_info.joy_idx][0];
++         if(mode==2)input_analog_dpad_mode=ANALOG_DPAD_NONE;
++         else if(mode==1)input_analog_dpad_mode=ANALOG_DPAD_LSTICK_FORCED;
++      }
+       /* If core has requested analog input, disable
+        * analog to dpad mapping (unless forced) */
+       switch (input_analog_dpad_mode)
+@@ -1915,6 +2000,8 @@
+             (input_st->flags & INP_FLAG_KB_MAPPING_BLOCKED) ? true : false,
+             mapped_port, device, idx, id);
+ 
++      if(device==RETRO_DEVICE_JOYPAD && !input_blocked)
++         pl_history_mask(mapped_port,0,id,ret);
+       /* Ignore analog sticks when using Analog to Digital */
+       if (     (device == RETRO_DEVICE_ANALOG)
+             && (input_analog_dpad_mode != ANALOG_DPAD_NONE))
+@@ -6479,6 +6566,8 @@
+ #endif
+ }
+ 
++/* Pixel Lounge: only set on the input thread in the Android frontend. */
++static unsigned pixel_menu_flags;
+ int16_t input_driver_state_wrapper(unsigned port, unsigned device,
+       unsigned idx, unsigned id)
+ {
+@@ -6493,6 +6582,37 @@
+ 
+    /* Read input state */
+    result = input_state_internal(input_st, settings, port, device, idx, id);
++
++   if (pixel_menu_flags && port==0 && ((device&RETRO_DEVICE_MASK)==RETRO_DEVICE_JOYPAD) && idx==0)
++   {
++      const unsigned mask=RETRO_DEVICE_ID_JOYPAD_MASK;
++      const unsigned sel=RETRO_DEVICE_ID_JOYPAD_SELECT,start=RETRO_DEVICE_ID_JOYPAD_START;
++      const unsigned a=RETRO_DEVICE_ID_JOYPAD_A,b=RETRO_DEVICE_ID_JOYPAD_B;
++      const unsigned l=RETRO_DEVICE_ID_JOYPAD_L,r=RETRO_DEVICE_ID_JOYPAD_R;
++      if (id==mask)
++      {
++         uint16_t other=(uint16_t)input_state_internal(input_st,settings,1,device,idx,mask);
++         if (pixel_menu_flags&1) result|=other&((1u<<sel)|(1u<<start));
++         if (pixel_menu_flags&2)
++         {
++            uint16_t both=(uint16_t)result|other;
++            if (both&(1u<<l)) result|=1u<<b;
++            if (both&(1u<<r)) result|=1u<<a;
++         }
++      }
++      else if ((pixel_menu_flags&1) && (id==sel || id==start))
++         result|=input_state_internal(input_st,settings,1,device,idx,id);
++      else if ((pixel_menu_flags&2) && (id==a || id==b))
++      {
++         unsigned shoulder=(id==a)?r:l;
++         result|=input_state_internal(input_st,settings,0,device,idx,shoulder);
++         result|=input_state_internal(input_st,settings,1,device,idx,shoulder);
++      }
++   }
++
++
++   if((device&RETRO_DEVICE_MASK)==RETRO_DEVICE_JOYPAD && !idx)
++      pl_history_mask(port,1,id,result);
+ 
+    /* Register any analog stick input requests for
+     * this 'virtual' (core) port */
+--- a/input/drivers_joypad/android_joypad.c
++++ b/input/drivers_joypad/android_joypad.c
+@@ -104,11 +104,12 @@
+    int i;
+    int16_t ret                          = 0;
+    struct android_app *android_app      = (struct android_app*)g_android;
+-   uint8_t *buf                         = android_keyboard_state_get(port);
++   uint8_t *buf;
+    uint16_t port_idx                    = joypad_info->joy_idx;
+ 
+    if (port_idx >= DEFAULT_MAX_PADS)
+       return 0;
++   buf=android_keyboard_state_get(port_idx);
+ 
+    for (i = 0; i < RARCH_FIRST_CUSTOM_BIND; i++)
+    {

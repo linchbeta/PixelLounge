@@ -10,6 +10,9 @@ import java.util.zip.*;
 /** Private snapshots independent of game SRAM. Never let a core write into a published slot. */
 public final class QuickStates {
     public static final int EXIT=3, COUNT=4;
+    // A scratch snapshot for refreshing native controller ports. Excluded
+    // from latest(), regular slot selection, backup and save-on-exit.
+    public static final int REASSIGN=4;
     private final File dir;
     private final File work;
     public QuickStates(File files,String id,String rom){
@@ -19,11 +22,14 @@ public final class QuickStates {
         work=new File(dir,base.substring(0,base.lastIndexOf('.'))+".state");
     }
     private File slot(int n){
+        if(n==REASSIGN)return new File(dir,"pads.resume");
         if(n<0||n>=COUNT)throw new IllegalArgumentException("Slot");
         return new File(dir,"slot-"+n+".bin");
     }
-    public static String label(int n){return n==EXIT?"退出存档":"存档 0"+(n+1);}
+    public static String label(int n){return n==REASSIGN?"手柄重连暂存":n==EXIT?"退出存档":"存档 0"+(n+1);}
     public long time(int n){File f=slot(n);return f.length()>0?f.lastModified():0;}
+    public boolean pendingPads(){return complete(slot(REASSIGN));}
+    public void clearPads(){slot(REASSIGN).delete();image(REASSIGN).delete();}
     public String stamp(int n){
         long t=time(n);
         return t==0?"空位":new SimpleDateFormat("MM/dd  HH:mm",Locale.ROOT).format(new Date(t));

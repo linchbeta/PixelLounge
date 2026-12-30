@@ -11,6 +11,16 @@ import java.util.*;
 import java.util.concurrent.ExecutorService;
 
 final class GameDetails extends TVPanel {
+    private final TextView toggleMenu;
+    private final TextView sharingHint,sharingDetail;
+    private void showSharing(int mode){
+        toggleMenu.setText(mode==0?"共享菜单按键    关":mode==1?"共享菜单按键    开":"共享菜单键 + 肩键");
+        sharingHint.setText(mode==0?"两位玩家独立操作。按 OK 或 A 切换共享方式。":
+                "两只手柄的 SELECT 和 START 都发给玩家一。");
+        sharingDetail.setText(mode==2?"LB / RB 也会触发玩家一的 B / A，游戏中持续生效。":
+                mode==1?"方向和动作仍各自独立。再按一次可加上肩键。":
+                "适用于只接受玩家一选择和开始的双人游戏。");
+    }
     GameDetails(Main a,Main.Game g,Bitmap poster,SharedPreferences prefs,QuickStates s,
                 File root,boolean star,Runnable toggle,Runnable play,ExecutorService worker,Runnable refresh){
         super(a,990,"Details");
@@ -41,7 +51,14 @@ final class GameDetails extends TVPanel {
             dismiss();new ArchivePanel(a,g,s,root,worker,refresh).show();
         }),215,56,18);
         put(r,button(star?"取消收藏":"加入收藏",()->{dismiss();toggle.run();}),215,56,18);
-        note("选择「独立按键」可为两位玩家分别设置。按返回或 B 回到游戏列表。",17);
+        LinearLayout sharing=put(body,box(true),-1,85,16);
+        sharing.setBackground(pill(DEEP,15));
+        toggleMenu=put(sharing,button("",()->showSharing(GameKeys.nextSharing(prefs,g.id))),240,55,14);
+        LinearLayout tips=put(sharing,box(false),635,66,20);
+        sharingHint=put(tips,text("",20,MINT,true),-1,33,0);
+        sharingDetail=put(tips,text("",19,SOFT,false),-1,32,0);
+        showSharing(GameKeys.sharing(prefs,g.id));
+        note("共享设置只对本游戏生效。按 OK 或 A 切换，按返回或 B 回到列表。",14);
     }
 }
 

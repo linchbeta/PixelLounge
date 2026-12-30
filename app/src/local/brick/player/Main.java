@@ -85,9 +85,38 @@ public final class Main extends Activity {
         }
         notice("系统缺少文件选择器，请复制到指定目录");
     }
+    private static final int PLAY_GAME=7051;
     @Override protected void onActivityResult(int req,int status,Intent data){
         super.onActivityResult(req,status,data);
+        if(req==PLAY_GAME&&status==RESULT_OK&&data!=null){
+            String id=data.getStringExtra("REASSIGN_GAME");
+            if(id!=null){
+                long deadline=SystemClock.elapsedRealtime()+5500;
+                ui.postDelayed(()->resumeWithPads(id,deadline),220);
+            }
+        }
         if(req==PICK&&status==RESULT_OK&&data!=null&&"content".equals(data.getScheme()))startImport(data.getData());
+    }
+    private boolean gameRunning(){
+        List<ActivityManager.RunningAppProcessInfo> processes=getSystemService(ActivityManager.class).getRunningAppProcesses();
+        if(processes!=null)for(ActivityManager.RunningAppProcessInfo p:processes)
+            if((getPackageName()+":game").equals(p.processName))return true;
+        return false;
+    }
+    private void resumeWithPads(String id,long deadline){
+        // A new Activity alone may reuse native driver globals. Wait for the
+        // finished :game process, but never pull the user back from Home.
+        if(!visible||leaving||isFinishing()||isDestroyed()||importing)return;
+        if(SystemClock.elapsedRealtime()>=deadline){
+            notice("手柄暂存已保留，请重新打开游戏继续");
+            return;
+        }
+        if(!ready||!hasWindowFocus()||gameRunning()){
+            ui.postDelayed(()->resumeWithPads(id,deadline),160);
+            return;
+        }
+        Game g=index.get(id);
+        if(g!=null&&loaded&&states(g).pendingPads())play(g,QuickStates.REASSIGN);
     }
     private void startImport(final android.net.Uri uri){
         if(!ready||importing)return;
@@ -388,6 +417,16 @@ public final class Main extends Activity {
     }
     private void launch(Game g){
         QuickStates data=states(g);
+        if(data.pendingPads()){
+            TVPanel recover=TVPanel.question(this,"恢复手柄暂存？",g.title,"上次重新分配手柄时留下了临时进度。常规存档没有变化。",
+                    "正常启动","恢复暂存",false,()->play(g,QuickStates.REASSIGN),
+                    ()->{data.clearPads();normalLaunch(g,data);});
+            popup(recover);
+            return;
+        }
+        normalLaunch(g,data);
+    }
+    private void normalLaunch(Game g,QuickStates data){
         if(data.latest()<0){play(g,-1);return;}
         popup(new StatePanel(this,g.title,data,false,(slot,ignored)->play(g,slot)));
     }
@@ -397,11 +436,12 @@ public final class Main extends Activity {
         dialog.show();
     }
     private void play(Game g,int resume){
-        if(SystemClock.elapsedRealtime()-launchAt<1000)return;
+        if(resume!=QuickStates.REASSIGN&&SystemClock.elapsedRealtime()-launchAt<1000)return;
         try{
             if(!loaded){askImport("");return;}
             File rom=library.game(g.rom), core=engine.core(g.core);
-            int pads=Engine.countPads();
+            int[] padIds=PadSettings.order(this);
+            int pads=padIds.length;
             PadLayout layout=new PadLayout(g.core,Engine.hasXbox(),xboxLetters);
             String[] bindings=GameKeys.read(pref,g.id);
             File cfg=engine.config(profile(g),screenMode,g.artCode,stage.getWidth(),stage.getHeight(),remoteLaunch,fill,pads,layout,states(g),resume,g.id,bindings);
@@ -409,6 +449,12 @@ public final class Main extends Activity {
             i.putExtra("GAME_ID",g.id);
             
             i.putExtra("PAD_COUNT",pads);
+            i.putExtra("PAD_IDS",padIds);
+            i.putExtra("PIXEL_CORE",g.core);
+            int sharing=GameKeys.sharing(pref,g.id);
+            i.putExtra("SHARE_MENU",sharing>0);
+            i.putExtra("SHARE_SHOULDERS",sharing==2);
+            i.putExtra("PAD_RESUME",resume==QuickStates.REASSIGN);
             i.putExtra("GAME_TITLE",g.title);
             if(GameKeys.custom(bindings))i.putExtra("XBOX_HINT","本游戏独立按键");
             else if(layout.menuHint!=null)i.putExtra("XBOX_HINT",layout.menuHint);
@@ -417,7 +463,7 @@ public final class Main extends Activity {
             i.putExtra("CONFIGFILE",cfg.getAbsolutePath());
             
             launchAt=SystemClock.elapsedRealtime();
-            startActivity(i);
+            startActivityForResult(i,PLAY_GAME);
             pref.edit().putString("playing",g.id).apply();
             history.remove(g.id);history.add(0,g.id);if(history.size()>60)history.remove(history.size()-1);save("history",history);
         }catch(Exception e){Log.e(TAG,"Launch",e);if(!library.complete()){loaded=false;askImport("请检查游戏库是否完整");}else notice(resume>=0?"进度读取失败，原存档已保留":"游戏启动失败，请检查安装包");}
@@ -500,8 +546,9 @@ public final class Main extends Activity {
                 pref.edit().putBoolean(PadLayout.PREFERENCE,xboxLetters).apply();
                 notice(xboxLetters?"已选 Xbox 字母对应，下次进入游戏时生效":"已选 RetroArch 标准位置，下次进入游戏时生效");
             }
-            if(p.pos==MODE_NAME.length+1)askImport("");
-            if(p.pos==MODE_NAME.length+2)resetHome();
+            if(p.pos==MODE_NAME.length+1)popup(new PadPanel(this));
+            if(p.pos==MODE_NAME.length+2)askImport("");
+            if(p.pos==MODE_NAME.length+3)resetHome();
         }
     }
     void navigate(int direction){
@@ -526,7 +573,7 @@ public final class Main extends Activity {
                 }
             }
         }else{
-            int n=p.kind==SETTINGS?MODE_NAME.length+3:p.kind==LIST?p.items.size():p.folders.size();
+            int n=p.kind==SETTINGS?MODE_NAME.length+4:p.kind==LIST?p.items.size():p.folders.size();
             if(n==0)return;
             int step=(direction==19||direction==21||direction==102||direction==92)?-1:1;
             boolean bumper=direction==102||direction==103||direction==92||direction==93;
@@ -544,7 +591,7 @@ public final class Main extends Activity {
                 if(p.kind==SETTINGS&&p.pos==MAX_HEIGHT&&(direction==21||direction==22)){
                     previewFill=(previewFill+WIDTH_NAME.length+step)%WIDTH_NAME.length;redraw();return;
                 }
-                if(p.kind==SETTINGS&&!vert){p.pos=(p.pos+MODE_NAME.length+step)%MODE_NAME.length;redraw();return;}
+                if(p.kind==SETTINGS&&!vert){if(p.pos<MODE_NAME.length)p.pos=(p.pos+MODE_NAME.length+step)%MODE_NAME.length;redraw();return;}
                 if(vert)p.pos=(p.pos+n+step)%n;
                 else p.pos=Math.max(0,Math.min(n-1,p.pos+step*delta));
             }
@@ -666,7 +713,7 @@ public final class Main extends Activity {
                 label(p.title,261,63,24,WHITE,0,651);
             }
             if(ready){
-                String count=p.kind==HOME?(loaded?String.format(Locale.US,"%,d",all.size())+" 款经典":"待导入"):p.kind==SETTINGS?"像素客厅  5.0":p.kind==SYSTEM?"第 "+(1+p.pos/10)+" / "+(1+(Math.max(0,p.folders.size()-1))/10)+" 页":p.kind==LIST&&!p.items.isEmpty()?(p.pos+1)+" / "+p.items.size():p.kind==FOLDERS?(p.pos+1)+" / "+p.folders.size():"";
+                String count=p.kind==HOME?(loaded?String.format(Locale.US,"%,d",all.size())+" 款经典":"待导入"):p.kind==SETTINGS?"像素客厅  5.4":p.kind==SYSTEM?"第 "+(1+p.pos/10)+" / "+(1+(Math.max(0,p.folders.size()-1))/10)+" 页":p.kind==LIST&&!p.items.isEmpty()?(p.pos+1)+" / "+p.items.size():p.kind==FOLDERS?(p.pos+1)+" / "+p.folders.size():"";
                 label(count,1100,61,20,0xffc5e1e9,2,193);
             }
             line(1126,40,1126,63,0x55c9ecf3,1.3f);
@@ -864,32 +911,49 @@ public final class Main extends Activity {
             line(900,321,912,333,AQUA,3);line(900,345,912,333,AQUA,3);
             mid(previewLetters?"游戏提示 A，按 Xbox A":"游戏提示 A，按 Xbox B",893,473,24,WHITE,605);
             line(590,497,1195,497,0x3bbcdce6,1);
-            label("字母模式仅适用于此款 Xbox 手柄的任天堂游戏。",590,539,20,SOFT,0,608);
+            label("字母模式适用于已适配的 Xbox 蓝牙手柄和任天堂游戏。",590,539,20,SOFT,0,608);
             label("菜单始终用 A 确认、B 返回。改动在下次启动游戏时生效。",590,579,19,SOFT,0,611);
         }
         void settings(Page p){
             int at=p.pos<MODE_NAME.length?p.pos:screenMode;
             for(int i=0;i<MODE_NAME.length;i++){
-                float y=106+i*47;
+                float y=100+i*43;
                 boolean focus=p.pos==i,chosen=screenMode==i;
-                panel(55,y,474,43,11,focus);
+                panel(55,y,474,40,11,focus);
                 edge(78,y+12,19,19,10,chosen?AQUA:0x7999bdc9,2);
                 if(chosen)rect(82.5f,y+16.5f,10,10,5,AQUA);
                 text(MODE_NAME[i],118,y+30,22,focus||chosen?WHITE:0xffc5dce5);
                 label(i==MAX_HEIGHT?"‹   "+WIDTH_NAME[previewFill]+"   ›":MODE_BRIEF[i],506,y+29,18,focus?WHITE:SOFT,2,212);
             }
-            line(57,487,526,487,0x3bbcdce6,1);
-            for(int i=MODE_NAME.length;i<MODE_NAME.length+3;i++){
+            line(57,446,526,446,0x3bbcdce6,1);
+            for(int i=MODE_NAME.length;i<MODE_NAME.length+4;i++){
                 int action=i-MODE_NAME.length;
-                float y=494+44*action;
+                float y=452+43*action;
                 if(p.pos==i)panel(55,y,474,40,11,true);
-                text(action==0?"Xbox 按键":action==1?"导入游戏资源":"回到海报页",81,y+28,21,p.pos==i?WHITE:0xffcce1ea);
+                text(action==0?"Xbox 按键":action==1?"手柄管理":action==2?"导入游戏资源":"回到海报页",81,y+28,21,p.pos==i?WHITE:0xffcce1ea);
                 if(action==0)label(previewLetters?"‹   字母对应   ›":"‹   标准位置   ›",506,y+27,19,p.pos==i?WHITE:AQUA,2,235);
                 else label("›",506,y+29,26,p.pos==i?WHITE:SOFT,2,40);
             }
             rect(560,106,665,506,20,0x5203192c);
             edge(560,106,665,506,20,0x37b1e1ef,1);
             if(p.pos==MODE_NAME.length){layoutPreview();return;}
+            if(p.pos==MODE_NAME.length+1){
+                text("手柄管理",590,151,26,WHITE);
+                label("OK / A  打开",1194,149,18,AQUA,2,210);
+                line(590,174,1195,174,0x3bbcdce6,1);
+                String[] names={"连接与玩家顺序","摇杆校准与按键映射","游戏内输入诊断"};
+                String[] hints={"自动识别手柄，或选定优先控制玩家一的型号。",
+                    "测试摇杆和按键，调整死区、方向与按键位置。",
+                    "游戏中长按返回或 ≡，松开后选择「输入诊断」。"};
+                for(int i=0;i<3;i++){
+                    float y=201+113*i;
+                    rect(589,y,607,99,13,0x7f14374e);
+                    text(names[i],610,y+36,22,WHITE);
+                    label(hints[i],610,y+73,19,SOFT,0,565);
+                }
+                label("设置保存在盒子本地，重新进入游戏后生效。",590,583,19,AQUA,0,609);
+                return;
+            }
             boolean enhanced=at==MAX_HEIGHT;
             text(MODE_NAME[at]+(enhanced?"  ·  "+WIDTH_NAME[previewFill]:""),590,150,25,WHITE);
             label(at==screenMode&&(!enhanced||previewFill==fill)?"当前使用":"按 OK / A 应用",1194,149,18,AQUA,2,215);
@@ -915,6 +979,7 @@ public final class Main extends Activity {
             String help=p.kind==HOME?(toolbar?"LB / RB  切换栏目     ↓  进入栏目":"↑  菜单     ↓  最近     LB / RB  切换栏目"):p.kind==SYSTEM?"方向键选择     LB / RB  翻页":p.kind==FOLDERS?"← →  翻页":"方向键预览    OK / A  选择模式";
             if(p.kind==LIST)help="≡  快速启动      ← →  翻页      LB / RB  快翻";
             if(p.kind==SETTINGS&&p.pos==MODE_NAME.length)help="← →  预览布局     OK / A  保存";
+            if(p.kind==SETTINGS&&p.pos==MODE_NAME.length+1)help="OK / A  打开手柄管理";
             label(help,1223,673,19,SOFT,2,518);
         }
         @Override protected void onDraw(Canvas canvas){

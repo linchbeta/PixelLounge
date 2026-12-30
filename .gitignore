@@ -1,7 +1,7 @@
 # Builds, signing material and local settings
 /dist/
 /build/
-/native/
+/native/lib/
 /tools/work-*/
 __pycache__/
 *.pyc

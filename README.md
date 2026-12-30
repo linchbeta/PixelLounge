@@ -2,11 +2,22 @@
 
 **电视上只装一个 APK，导入自己的游戏，就能拿起遥控器选游戏。** 在适配的遥控器上，按键简单的游戏还能直接试玩。支持 Android TV 和 Google TV，最低 Android 8.0，界面为简体中文。
 
-[下载 APK 和打包工具](https://github.com/linchbeta/PixelLounge/releases/latest) · [第一次使用](#第一次使用) · [11 张实机截图](docs/TOUR.md) · [游戏包格式](docs/LIBRARY.md) · [构建](docs/BUILD.md) · [English](docs/EN.md)
+[下载 APK 和打包工具](https://github.com/linchbeta/PixelLounge/releases/latest) · [第一次使用](#第一次使用) · [双手柄设置](docs/CONTROLLERS.md) · [实机演示](docs/TOUR.md) · [游戏包格式](docs/LIBRARY.md) · [构建](docs/BUILD.md) · [English](docs/EN.md)
 
 ![像素客厅实机首页。用方向键切换平台海报，按 OK 打开游戏列表](docs/screenshots/library.png)
 
 > 公开版 5.0 在一代 Mi Box S 上的 1080p 实机截图。图中的四个条目和《灯塔夜航》画面均为项目自制演示。APK 不含游戏或 BIOS。
+
+## 5.4 新增双手柄管理
+
+两只手柄即使蓝牙名称相同，也可以分别控制玩家一和玩家二。进入「设置 → 手柄管理」指定优先玩家、检查摇杆和十字键，或为某个型号单独改键。**已安装 5.0 公开版的用户可直接覆盖升级，无需重新导入。**
+
+| 选择谁当玩家一 | 在游戏里查按键 |
+| --- | --- |
+| [![两只同名 Xbox 手柄分配到不同玩家](docs/screenshots/controllers.png)](docs/screenshots/controllers.png) | [![对照 Android 输入、RetroPad 与游戏收到的按键](docs/screenshots/diagnostics.png)](docs/screenshots/diagnostics.png) |
+| 同一型号共用设置。手柄重新连接后会自动分配。 | 长按返回或 ≡，松开后选「输入诊断」。 |
+
+有些双人游戏只允许玩家一选择和开始。打开「游戏详情 → 共享菜单按键」后，玩家二也能发送 SELECT 和 START。默认关闭，每款游戏单独记忆。[查看共享方式、摇杆校准和排查步骤](docs/CONTROLLERS.md)
 
 ## 在电视上，哪些步骤省了？
 
@@ -64,7 +75,7 @@
 
 通用 APK 包含 armeabi-v7a、arm64-v8a、x86 和 x86_64。已在一代 Mi Box S 的 Android 12、32 位应用环境下验证 FC 的首次导入、启动、存取档、备份、删除及恢复，以及自制 GBA 演示的运行、按键、保存退出和重新续玩。
 
-遥控器的游戏内按键针对小米原装蓝牙遥控器（Xiaomi RC，2717:32b9）适配。其他遥控器可能只能操作菜单。其余平台、其他 Android 版本、PS 手柄和双实体手柄尚未全部实机验证。部分电视没有可用的系统文件选择器。应用未优化触屏。
+遥控器的游戏内按键针对小米原装蓝牙遥控器（Xiaomi RC，2717:32b9）适配。其他遥控器可能只能操作菜单。5.4 的手柄模块已用两款 Xbox 蓝牙手柄实测双人操作，PS 手柄只做了配置检查。部分电视没有可用的系统文件选择器。应用未优化触屏。
 
 ## 许可
 

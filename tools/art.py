@@ -122,7 +122,7 @@ with ZipFile(out/'runtime.zip','w',ZIP_DEFLATED) as z:
     for f in sorted((root/'profiles').glob('*.cfg')):
         data=f.read_text('utf8')
         z.writestr('autoconfig/android/'+f.name,data)
-        if f.name.startswith('Xbox_One'):
+        if f.name.startswith(('Xbox_One_', 'Xbox_Series_')):
             for button,old,new in [('a',97,96),('b',96,97),('x',100,99),('y',99,100)]:
                 data=data.replace(f'input_{button}_btn = "{old}"',f'input_{button}_btn = "{new}"')
                 data=data.replace(f'input_{button}_btn_label = "{dict(a="B",b="A",x="Y",y="X")[button]}"',f'input_{button}_btn_label = "{button.upper()}"')

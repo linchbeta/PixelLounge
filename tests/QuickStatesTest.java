@@ -27,6 +27,16 @@ public class QuickStatesTest {
             Files.write(new File(work+".png").toPath(),new byte[]{42});
             check(a.publish(i));check(a.latest()==i);check(b.latest()==-1);
         }
+        // A controller refresh must not replace a user's manual or exit slot.
+        check(!a.pendingPads());
+        a.beforeSave();Files.write(work.toPath(),fake(17));
+        Files.write(new File(work+".png").toPath(),new byte[]{17});
+        check(a.publish(QuickStates.REASSIGN));
+        check(a.pendingPads()&&!b.pendingPads()&&a.latest()==QuickStates.EXIT);
+        a.prepare(QuickStates.REASSIGN);
+        check(Arrays.equals(Files.readAllBytes(resume.toPath()),fake(17)));
+        a.clearPads();
+        check(!a.pendingPads()&&!a.image(QuickStates.REASSIGN).exists());
         for(int i=0;i<4;i++){
             a.prepare(i);check(Arrays.equals(Files.readAllBytes(resume.toPath()),fake(i)));
             a.forLoad(i);check(Arrays.equals(Files.readAllBytes(work.toPath()),fake(i)));

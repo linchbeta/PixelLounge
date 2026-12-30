@@ -141,10 +141,15 @@ class TVPanel extends Dialog {
         return super.dispatchGenericMotionEvent(e);
     }
     static TVPanel question(Activity owner,String title,String sub,String desc,String back,String ok,boolean safe,Runnable yes){
+        return question(owner,title,sub,desc,back,ok,safe,yes,null);
+    }
+    static TVPanel question(Activity owner,String title,String sub,String desc,String back,String ok,boolean safe,Runnable yes,Runnable alternate){
         TVPanel d=new TVPanel(owner,768,"Confirm");
         d.heading(title,sub);d.note(desc,18);
         LinearLayout row=d.put(d.body,d.box(true),-1,58,32);
-        TextView cancel=d.put(row,d.button(back,d::cancel),333,56,0);
+        TextView cancel=d.put(row,d.button(back,()->{
+            if(alternate==null)d.cancel();else{d.dismiss();alternate.run();}
+        }),333,56,0);
         TextView proceed=d.put(row,d.button(ok,()->{d.dismiss();yes.run();}),346,56,16);
         d.initial=safe?cancel:proceed;
         return d;

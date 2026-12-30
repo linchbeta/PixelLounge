@@ -6,7 +6,7 @@ import java.io.*;
 import java.util.*;
 import java.util.zip.*;
 
-final class Engine {
+public final class Engine {
     private final Context app;
     private final File files, engine, lib;
     Engine(Context c) {
@@ -20,7 +20,7 @@ final class Engine {
         return f;
     }
     void prepare() throws IOException {
-        File tag=new File(engine,".complete-"+app.getApplicationInfo().sourceDir.hashCode());
+        File tag=new File(engine,".complete-54-"+app.getApplicationInfo().sourceDir.hashCode());
         if(tag.isFile())return;
         mkdir(engine);
         byte[] buf=new byte[65536];
@@ -56,17 +56,24 @@ final class Engine {
     }
     String dir(String name)throws IOException{return mkdir(new File(files,name)).getAbsolutePath();}
     static int countPads(){
+        return padIds().length;
+    }
+    // Android controller numbers also include virtual-search. Track the actual
+    // devices, including multiple pads with the same Bluetooth name.
+    public static int[] padIds(){
+        int[] ids=InputDevice.getDeviceIds();
         int physicalPads=0;
-        for(int id:InputDevice.getDeviceIds()){
+        for(int id:ids){
             InputDevice d=InputDevice.getDevice(id);
             if(d==null||d.isVirtual()||"virtual-search".equalsIgnoreCase(d.getName()))continue;
             if(d.getVendorId()==10007 && d.getProductId()==12985)continue;
             if(!d.supportsSource(InputDevice.SOURCE_JOYSTICK)&&!d.supportsSource(InputDevice.SOURCE_GAMEPAD))continue;
             boolean[] face=d.hasKeys(96,97,99,100,108);
             if((face[0]||face[1])&&(face[2]||face[3]||face[4]||
-                    d.supportsSource(InputDevice.SOURCE_JOYSTICK)))physicalPads++;
+                    d.supportsSource(InputDevice.SOURCE_JOYSTICK)))ids[physicalPads++]=id;
         }
-        return physicalPads;
+        Arrays.sort(ids,0,physicalPads);
+        return Arrays.copyOf(ids,physicalPads);
     }
     static boolean hasXbox(){
         for(int id:InputDevice.getDeviceIds()){
@@ -79,7 +86,9 @@ final class Engine {
         // Only RetroArch's native menu. TV menus handle physical Android A/B.
         cfg.put("menu_swap_ok_cancel_buttons",Boolean.toString(!remoteLaunch&&!layout.byLetter));
         cfg.put("all_users_control_menu","true");
-        cfg.put("android_input_disconnect_workaround",Boolean.toString(physicalPads<2));
+        // 1.22.2 matches reconnects by name only. Two Xbox pads can have the
+        // same name even with different PIDs. Never merge their device IDs.
+        cfg.put("android_input_disconnect_workaround","false");
         // Android supports a keyboard and a joypad for the same player.
         // Bind the real remote by USB ID; the framework keyboard uses
         // SOURCE_KEYBOARD and is handled by the same native keyboard path.
@@ -88,6 +97,7 @@ final class Engine {
         cfg.put("input_screenshot","nul");
         cfg.put("quit_press_twice","false");
         cfg.put("input_player1_analog_dpad_mode","1");
+        cfg.put("input_player2_analog_dpad_mode","1");
         // Two gamepads keep independent native ports. Suppress only the
         // remote's gameplay bindings, leaving game/exit menus available.
         boolean allowRemote=physicalPads<2;

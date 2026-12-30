@@ -7,6 +7,7 @@
 package com.retroarch.browser.retroactivity;
 
 import android.content.Intent;
+import android.hardware.input.InputManager;
 import android.media.AudioManager;
 import android.os.Bundle;
 import android.util.Log;
@@ -17,6 +18,10 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 
 import java.io.File;
+import java.util.Arrays;
+import local.brick.player.Engine;
+import local.brick.player.PadSettings;
+import local.brick.player.PadDiagnostics;
 import local.brick.player.QuickStates;
 import local.brick.player.StatePanel;
 
@@ -28,6 +33,8 @@ public final class RetroActivityFuture extends RetroActivityCommon {
     private View exitKeys;
     private GameMenuDialog exitDialog;
     private StatePanel progressPanel;
+    private PadDiagnostics diagnostics;
+    private static native int[] pixelInputSnapshot();
     private QuickStates progress;
     private local.brick.player.PlayTime timer;
     private boolean resumed;
@@ -42,6 +49,49 @@ public final class RetroActivityFuture extends RetroActivityCommon {
             java.util.concurrent.Executors.newSingleThreadExecutor(r->new Thread(r,"GameKeyboard"));
     private volatile boolean active;
     private int padCount;
+    private int[] padIds;
+    private volatile int[] plan;
+    private String padHint;
+    // Called on the native input thread. No Android input enumeration or
+    // UI work in the frame loop. The main thread publishes a fresh array.
+    public int[] pixelPadPlan(){return plan;}
+    private final Runnable checkPads=this::refreshPads;
+    private final InputManager.InputDeviceListener pads=new InputManager.InputDeviceListener(){
+        @Override public void onInputDeviceAdded(int id){schedulePads();}
+        @Override public void onInputDeviceChanged(int id){schedulePads();}
+        @Override public void onInputDeviceRemoved(int id){schedulePads();}
+    };
+
+    private void schedulePads(){
+        exitKeys.removeCallbacks(checkPads);
+        exitKeys.postDelayed(checkPads,75);
+    }
+    private void refreshPads(){
+        if(isFinishing()||isDestroyed()||closing)return;
+        int[] now=PadSettings.order(this);
+        boolean changed=!Arrays.equals(now,padIds);
+        padIds=now;
+        publishPads();
+        if(changed){
+            if(active&&resumed&&padIds.length>0)
+                android.widget.Toast.makeText(this,padHint,android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+    private void publishPads(){
+        int[] snapshot=PadSettings.snapshot(this,padIds,getIntent().getBooleanExtra("SHARE_MENU",false),
+                getIntent().getBooleanExtra("SHARE_SHOULDERS",false),getIntent().getStringExtra("PIXEL_CORE"));
+        if(Arrays.equals(plan,snapshot))return;
+        InputDevice one=InputDevice.getDevice(snapshot[0]),two=InputDevice.getDevice(snapshot[1]);
+        String p1=padName(one),p2=padName(two);
+        padHint=p1!=null&&p2!=null?"玩家一  "+p1+"    ·    玩家二  "+p2:
+                padIds.length>1?"已自动分配两只手柄":"已连接的手柄为玩家一";
+        if((snapshot[2]&1)!=0)padHint+="    ·    共享菜单键";
+        plan=snapshot;
+    }
+    private String padName(InputDevice d){
+        if(d==null||d.getVendorId()!=0x045e)return null;
+        return d.getProductId()==0x0b20?"Xbox One":d.getProductId()==0x0b13?"Xbox Series":null;
+    }
     private int pendingKey=-1;
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -50,6 +100,9 @@ public final class RetroActivityFuture extends RetroActivityCommon {
         current=++generation;
         Intent launch = getIntent();
         padCount=launch.getIntExtra("PAD_COUNT",0);
+        padIds=launch.getIntArrayExtra("PAD_IDS");
+        if(padIds==null)padIds=PadSettings.order(this);
+        publishPads();
         progress=new QuickStates(getFilesDir(),launch.getStringExtra("GAME_ID"),launch.getStringExtra("ROM"));
         timer=new local.brick.player.PlayTime(getFilesDir(),launch.getStringExtra("GAME_ID"));
         File storage = getExternalFilesDir(null);
@@ -76,6 +129,18 @@ public final class RetroActivityFuture extends RetroActivityCommon {
         exitKeys.setFocusableInTouchMode(true);
         addContentView(exitKeys,new ViewGroup.LayoutParams(1,1));
         exitKeys.requestFocus();
+        getSystemService(InputManager.class).registerInputDeviceListener(pads,null);
+        schedulePads();
+        if(padCount>1||launch.getBooleanExtra("PAD_RESUME",false)){
+            exitKeys.postDelayed(()->{
+                if(active&&!isFinishing()&&!isDestroyed())
+                    android.widget.Toast.makeText(this,padIds.length>0?padHint:"已重新检测手柄",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            },850);
+        }
+        if(launch.getBooleanExtra("PAD_RESUME",false))exitKeys.postDelayed(()->{
+            if(resumed&&!isFinishing()&&!isDestroyed()&&!processing&&!closing)progress.clearPads();
+        },3500);
         immersive();
     }
 
@@ -91,7 +156,8 @@ public final class RetroActivityFuture extends RetroActivityCommon {
             if(k==KeyEvent.KEYCODE_MEDIA_REWIND)tap(KeyEvent.KEYCODE_SHIFT_RIGHT);
         }
         if(k!=KeyEvent.KEYCODE_BACK && k!=KeyEvent.KEYCODE_BUTTON_START)return;
-        if(k==KeyEvent.KEYCODE_BACK && (e.isFromSource(InputDevice.SOURCE_GAMEPAD)
+        if(k==KeyEvent.KEYCODE_BACK && ((device!=null&&device.supportsSource(InputDevice.SOURCE_JOYSTICK))
+                || e.isFromSource(InputDevice.SOURCE_GAMEPAD)
                 || e.isFromSource(InputDevice.SOURCE_JOYSTICK)))return;
         if(e.getAction()==KeyEvent.ACTION_DOWN && e.getRepeatCount()==0){
             heldKey=k;heldDevice=e.getDeviceId();heldSince=e.getEventTime();
@@ -108,10 +174,20 @@ public final class RetroActivityFuture extends RetroActivityCommon {
 
     private void showGameMenu(){
         if(closing||processing||isFinishing()||isDestroyed()||!hasWindowFocus()||exitDialog!=null)return;
-        exitDialog=new GameMenuDialog(this,getIntent().getStringExtra("GAME_TITLE"),padCount,choice->{
+        exitDialog=new GameMenuDialog(this,getIntent().getStringExtra("GAME_TITLE"),Engine.padIds().length,choice->{
             if(choice==GameMenuDialog.EXIT)closing=true;
             else if(choice==GameMenuDialog.SAVE_EXIT){
                 saveOnExit=true;pendingSave=true;pendingSlot=QuickStates.EXIT;
+            }else if(choice==GameMenuDialog.REASSIGN){
+                saveOnExit=true;pendingSave=true;pendingSlot=QuickStates.REASSIGN;
+            }else if(choice==GameMenuDialog.DIAGNOSTICS){
+                int[] snapshot;
+                try{snapshot=pixelInputSnapshot();}
+                catch(UnsatisfiedLinkError unsupported){snapshot=null;}
+                if(snapshot==null||snapshot.length!=20){snapshot=new int[20];snapshot[0]=snapshot[10]=-1;}
+                diagnostics=new PadDiagnostics(this,snapshot);
+                diagnostics.setOnDismissListener(dialog->diagnostics=null);
+                diagnostics.show();
             }else if(choice==GameMenuDialog.STATES){
                 progressPanel=new StatePanel(this,getIntent().getStringExtra("GAME_TITLE"),progress,true,(slot,save)->{
                     pendingSlot=slot;pendingSave=save;
@@ -148,16 +224,20 @@ public final class RetroActivityFuture extends RetroActivityCommon {
                 if(!active)throw new java.io.IOException("游戏已切到后台");
                 sendKey(save?KeyEvent.KEYCODE_F2:KeyEvent.KEYCODE_F4);
                 boolean image=save&&progress.publish(slot);
-                Log.i("BrickTV","Snapshot "+(save?"saved":"load requested")+" slot="+slot+" thumbnail="+image);
+                Log.i("PixelLounge","Snapshot "+(save?"saved":"load requested")+" slot="+slot+" thumbnail="+image);
             }catch(Exception error){
-                Log.e("BrickTV","Snapshot failed",error);
+                Log.e("PixelLounge","Snapshot failed",error);
                 problem=save?"保存失败，当前游戏已保留":"无法读取存档，已保留当前游戏";
             }
             final String message=problem;
             runOnUiThread(()->{
                 processing=false;
                 if(isDestroyed()||isFinishing())return;
-                if(message==null&&quit&&active){closing=true;requestShutdown();return;}
+                if(message==null&&quit&&active&&hasWindowFocus()){
+                    if(slot==QuickStates.REASSIGN)
+                        setResult(RESULT_OK,new Intent().putExtra("REASSIGN_GAME",getIntent().getStringExtra("GAME_ID")));
+                    closing=true;requestShutdown();return;
+                }
                 if(active&&(message!=null||save))android.widget.Toast.makeText(this,
                     message!=null?message:"已保存到"+QuickStates.label(slot),android.widget.Toast.LENGTH_SHORT).show();
             });
@@ -215,8 +295,11 @@ public final class RetroActivityFuture extends RetroActivityCommon {
         // Only an explicitly finished game may release the private native runtime.
         // Home, sleep and configuration changes keep the session intact.
         final boolean closed = isFinishing() && !isChangingConfigurations();
+        getSystemService(InputManager.class).unregisterInputDeviceListener(pads);
+        if(exitKeys!=null)exitKeys.removeCallbacks(checkPads);
         active=false;
         keyboard.shutdown();
+        if(diagnostics!=null)diagnostics.dismiss();
         if(progressPanel!=null)progressPanel.dismiss();
         if(exitDialog!=null)exitDialog.dismiss();
         boolean gameOnly=closed && android.os.Build.VERSION.SDK_INT >= 28 &&
@@ -260,7 +343,7 @@ public final class RetroActivityFuture extends RetroActivityCommon {
         if(timer!=null)timer.focus(resumed&&hasFocus);
         if (hasFocus) {
             immersive();
-            if(exitKeys!=null)exitKeys.requestFocus();
+            if(exitKeys!=null){exitKeys.requestFocus();schedulePads();}
         } else heldKey=-1;
     }
 
